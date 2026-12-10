@@ -16,9 +16,9 @@ Do not write any code without first reading the corresponding stage skill files.
 
 ## Asset discovery
 
-Discover project assets via MCP tools:
+Discover assets in the **working project only** (the project the user named, or `project_id` from `get_session_info`). Never search other projects; if the asset is not there, tell the user and ask.
 
-- `get_projects()` — list projects
+- `get_projects(name=..., match="keyword")` — only to turn a project name the user gave into an id; not for browsing
 - `list_data_assets(project_id=...)` — list data assets (uploaded CSVs, Parquet, etc.)
 - `list_connections(project_id=...)` — list connections
 - `list_datastage_flows(project_id=...)` — list DataStage flows
@@ -449,7 +449,7 @@ The submission is the flow *definition* and nothing else. Saving, compiling, and
 
 | To do this | Do NOT write | Call this instead |
 |---|---|---|
-| save the flow | `project.update_flow(flow)` | nothing — `create_datastage_flow` / `update_datastage_flow` saves |
+| save the flow | `project.update_flow(flow)` | nothing — `create_flow_using_sdk` saves |
 | compile / validate | `flow.compile()`, `project.validate_flow(flow)` | nothing — the same call compiles as part of the save |
 | create a job | `project.create_job(...)` | the `create_job` tool |
 | run it | `job.start(...)` | the `create_job_run` tool |
@@ -521,7 +521,7 @@ Note there is no `flow.compile()` or `project.update_flow(flow)` at the end — 
 
 ## Key rules
 
-1. **The code will NOT be executed in a full Python environment.** Only generate simple, flat syntax as described above.
+1. **The code will NOT be executed in a full Python environment.** Only generate simple, flat syntax as described above. There is no local SDK to inspect either — never search the user's Python environment for SDK source; use this file, `datastage_property_lookup`, and the tool's error text.
 2. **Do not hallucinate methods** that are not listed here.
 3. **Do not add `update_flow` or `compile` calls at the end** of a submission — those are handled by the MCP tool. Avoid imports beyond built-ins and `ibm_watsonx_data_integration` paths.
 4. **No complex Python constructs:** loops (`for`, `while`), conditionals (`if`, `elif`, `else`, `match`), functions (`def`, `async def`, `lambda`), exception handling (`try`, `except`, `finally`, `raise`), context managers (`with`, `async with`), classes (`class`), decorators (`@`), assertions (`assert`), `del`, augmented assignments (`+=`, `-=`, etc.), the walrus / named-expression operator (`:=` — never inline-assign inside another expression; assign to a variable on its own line first), `return`, `yield`, `break`, `continue`, `pass`, `global`, `nonlocal`.

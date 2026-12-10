@@ -13,8 +13,9 @@ This skill owns **routing only**. Depth lives elsewhere: authoring backends are 
 
 ## Step 1 — Gather intent + current state
 
-Before choosing anything, establish these four things. They are cheap, and every routing rule below depends on them.
+Before choosing anything, establish these five things. They are cheap, and every routing rule below depends on them.
 
+- **Project.** The one project this work happens in: the one the user named or gave an id for, else `project_id` from `get_session_info`. If neither exists, ask which project (or resolve a name they gave with `get_projects(name=…)`, adding `match="keyword"` for a partial name). **Stay in that project.** Never call `get_projects` to browse, and never search other projects for a flow, asset, or connection. If something is not in the working project, say so and ask the user; do not widen the search.
 - **Target flow?** Is there an existing flow this request refers to — an id already in context, or one found via `list_datastage_flows`? This is the create-vs-edit input.
 - **Job running?** Is a run in progress against that flow (`list_job_runs`)? Guard destructive edits; ask before overwriting a flow that is mid-run.
 - **Engine.** `datastage` or `jetstream`.
@@ -22,6 +23,16 @@ Before choosing anything, establish these four things. They are cheap, and every
 
 If the request is read-only (list, preview, retrieve, "what does this flow do"), it is **not** a state. Call the tool and answer.
 If the request is related to pipelines, report to the user that pipelines are unsupported and do not enter the flow lifecycle. Flow job & runs are different from "pipelines", which are higher-level orchestration pipelines that can contain flow job runs as nodes along with other control logic.
+
+## Guardrails — apply in every state
+
+**Your tools are the only interface.** Do not use a shell, run Python, or read files on the user's machine to work around a tool that failed or returned too little. In particular, never look for SDK or library source in a local Python environment, and never connect to a database or file store with a project connection's credentials. Read data values only with `read_data_preview`; read schemas with `inspect_project_asset` / `discover_connection_data`. This covers flow work only — it does not restrict shell or file tools the user asks for on unrelated tasks.
+
+**Don't reach for a nearby flow.** If you cannot build the requested flow, do not browse the project's other flows for one that looks close, and never run or adapt one in its place.
+
+**When stuck, climb this ladder, then stop.** (1) The tool's own error text and the skill references. (2) The lookup tools (`datastage_property_lookup`, the knowledge-engine skills). (3) Ask the user, saying what failed and what you tried. "Dig deeper" means these steps, not wider access. If you do not understand something, say so — do not present a guess as understanding.
+
+**A shortcut needs the user's yes.** A substituted asset, a reused flow or job, a simplified flow, or a skipped check is proposed first, with what differs, and waits for approval. Choices inside the request (invented output column names, flow names) stay yours — `references/author.md` is unchanged on that.
 
 ## Step 2 — Classify into exactly ONE state, then load its file
 
@@ -90,7 +101,7 @@ Exhausted RECOVER and still stuck? That is the terminal escape: offer `di-agent-
 
 ## Four invariants the tools enforce (you cannot talk your way past them)
 
-1. **A flow that exists is edited, never duplicated.** `create_pyflow(replace_flow_id=…)` overwrites in place and keeps the id; `update_datastage_flow` edits SDK flows in place. Calling `create_pyflow` *without* `replace_flow_id` to "redo" an existing flow mints a duplicate asset — the single largest source of flow clutter. Never delete-and-recreate to edit.
+1. **A flow that exists is edited, never duplicated.** `create_flow_using_pyflow(replace_flow_id=…)` overwrites in place and keeps the id; `create_flow_using_sdk(replace_flow_id=…)` edits SDK flows in place. Calling `create_flow_using_pyflow` *without* `replace_flow_id` to "redo" an existing flow mints a duplicate asset — the single largest source of flow clutter. Never delete-and-recreate to edit.
 
 2. **A flow must compile before it runs.** Every authoring tool compiles the flow as part of the call, and `create_job` refuses an uncompiled flow as a backstop — both return the same `status: "compile_error"` with a per-stage `compile_errors` list. There is no separate "compile without running" tool, and none is needed. A flow that fails to compile is still **saved**: fix it in place on the same `flow_id`; never recreate it and never delete it.
 

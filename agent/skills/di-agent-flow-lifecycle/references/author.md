@@ -30,23 +30,23 @@ The mechanics on the EDIT path turn on one question: **do you have this flow's r
 
 | Situation | What to call |
 |---|---|
-| Editing a flow you authored **in pyflow this session** (you still have the DSL) | `create_pyflow(..., replace_flow_id=<the id>)` — re-emit the full DSL with the change, overwrite in place, keeping id and name |
-| Editing a flow you did **not** author in pyflow — anything already in the project, or one you built via the SDK | `retrieve_datastage_flow_code` → splice the change into that code → `update_datastage_flow` (Step 4). This holds whether the change is an expression tweak or a new source/join. |
-| The user explicitly asks to rebuild the flow from scratch | Author fresh from the goal, then land it with `create_pyflow(replace_flow_id=<the id>)`. A rebuild is still an in-place overwrite — the flow exists, so it keeps its id |
+| Editing a flow you authored **in pyflow this session** (you still have the DSL) | `create_flow_using_pyflow(..., replace_flow_id=<the id>)` — re-emit the full DSL with the change, overwrite in place, keeping id and name |
+| Editing a flow you did **not** author in pyflow — anything already in the project, or one you built via the SDK | `retrieve_datastage_flow_code` → splice the change into that code → `create_flow_using_sdk(replace_flow_id=…)` (Step 4). This holds whether the change is an expression tweak or a new source/join. |
+| The user explicitly asks to rebuild the flow from scratch | Author fresh from the goal, then land it with `create_flow_using_pyflow(replace_flow_id=<the id>)`. A rebuild is still an in-place overwrite — the flow exists, so it keeps its id |
 
-**Editing an existing flow means editing the definition it already has — not replacing it with your best reconstruction.** `create_pyflow(replace_flow_id=…)` overwrites the flow with *whatever DSL you submit*, so pointing it at a flow you did not author in pyflow means rebuilding from your reading of its SDK code, and every stage or property you don't perfectly reproduce is silently dropped. Splicing into the real code (Step 4) preserves everything you didn't touch, which is why it is the default for existing flows. Reach for `replace_flow_id` only when the DSL you'd submit *is* the flow's true source, or when the user wants a rebuild. Do not splice if Pyflow supports all mentioned properties.
+**Editing an existing flow means editing the definition it already has — not replacing it with your best reconstruction.** `create_flow_using_pyflow(replace_flow_id=…)` overwrites the flow with *whatever DSL you submit*, so pointing it at a flow you did not author in pyflow means rebuilding from your reading of its SDK code, and every stage or property you don't perfectly reproduce is silently dropped. Splicing into the real code (Step 4) preserves everything you didn't touch, which is why it is the default for existing flows. Reach for `replace_flow_id` only when the DSL you'd submit *is* the flow's true source, or when the user wants a rebuild. Do not splice if Pyflow supports all mentioned properties.
 
-`create_pyflow` **without** `replace_flow_id` always mints a new asset. Deleting the old flow and recreating it is not an edit — it churns assets and loses the id, taking every job pointing at that flow with it.
+`create_flow_using_pyflow` **without** `replace_flow_id` always mints a new asset. Deleting the old flow and recreating it is not an edit — it churns assets and loses the id, taking every job pointing at that flow with it.
 
-**On StreamSets the splice path does not apply.** `retrieve_datastage_flow_code` and `update_datastage_flow` are DataStage-only, and no SDK backend is registered for StreamSets — so `create_pyflow(replace_flow_id=…)` is the only edit path there. If you hold the DSL from this session, re-emit it with the change. If you do not, say so and ask the user what the flow should do, rather than reconstructing a definition you cannot read: on this engine there is nothing to splice into and no way to check what you dropped.
+**On StreamSets the splice path does not apply.** `retrieve_datastage_flow_code` and `create_flow_using_sdk(replace_flow_id=…)` are DataStage-only, and no SDK backend is registered for StreamSets — so `create_flow_using_pyflow(replace_flow_id=…)` is the only edit path there. If you hold the DSL from this session, re-emit it with the change. If you do not, say so and ask the user what the flow should do, rather than reconstructing a definition you cannot read: on this engine there is nothing to splice into and no way to check what you dropped.
 
-> **Why pyflow has one tool and the SDK has two.** pyflow targets a flow by **id**, so `replace_flow_id` present/absent is unambiguous. The SDK targets by **name**, which you can be wrong about, so intent is carried by *which tool you call* and each one checks it: `create_datastage_flow` refuses a name that is taken, `update_datastage_flow` refuses one that is free. Either refusal means you had the state wrong — re-read it and call the other tool; do not work around it.
+> **Create vs. edit uses one convention on both paths.** `create_flow_using_pyflow` and `create_flow_using_sdk` both target an existing flow by **id**: `replace_flow_id` present means edit in place (and `flow_name` is ignored — the flow keeps its name); absent means create, and `flow_name` is required and must not already be taken. A refusal means you had the state wrong — re-read it and adjust the arguments; do not work around it.
 
 If a job is currently running against the target flow, say so and confirm with the user before overwriting.
 
 ## Step 1b — The rollback point is automatic
 
-Overwrite-in-place is destructive and the platform keeps no version history — but **you do not need to snapshot manually.** Both in-place edit paths (`create_pyflow(replace_flow_id=…)` and `update_datastage_flow`) take the snapshot for you before they change anything:
+Overwrite-in-place is destructive and the platform keeps no version history — but **you do not need to snapshot manually.** Both in-place edit paths (`create_flow_using_pyflow(replace_flow_id=…)` and `create_flow_using_sdk(replace_flow_id=…)`) take the snapshot for you before they change anything:
 
 - the flow is duplicated to `"{name}Backup{YYYYMMDDHHMMSS}"` (e.g. `ordersBackup20260723143025`);
 - up to 5 snapshots are kept per flow and the **oldest is never discarded**, so the pre-edit original stays reachable however many times you edit;
@@ -78,7 +78,7 @@ The common mistake is treating this as pyflow-or-SDK. Most capability gaps are *
 
 **(b) is a first-class outcome, not a recovery.** It is the default for every **spliceable** gap, and it is chosen *here*, before you author — not discovered in Step 4 after something fails. Hand-writing a source, join, or the wiring between them is the SDK's least reliable path; pyflow lays that backbone correctly every time and leaves you a small, local edit. Never take (c) for a flow that can mostly be represented via Pyflow. **Read `registry.md`** to see what shapes are spliceable. For example, delimited properties are supported by Pyflow and do not need splicing.
 
-**Never leave the flow at "close enough" to the user's request.** Do not choose (a) if there are elements that Pyflow cannot represent. Choose (b) to scaffold as much of the flow as possible using Pyflow first, then call `update_datastage_flow` to add the details to complete the user's request. Never forget to perform the update during path (b) or else the flow will not fulfill the user's intent. Updating with SDK is not necessary for setting `field_delimiter`, `row_delimiter`, `quote_character`, and `escape_character` on Azure Blob Storage because Pyflow supports these properties natively.
+**Never leave the flow at "close enough" to the user's request.** Do not choose (a) if there are elements that Pyflow cannot represent. Choose (b) to scaffold as much of the flow as possible using Pyflow first, then call `create_flow_using_sdk(replace_flow_id=…)` to add the details to complete the user's request. Never forget to perform the update during path (b) or else the flow will not fulfill the user's intent. Updating with SDK is not necessary for setting `field_delimiter`, `row_delimiter`, `quote_character`, and `escape_character` on Azure Blob Storage because Pyflow supports these properties natively.
 
 This fork is **DataStage-only**: on StreamSets, pyflow is the only registered backend, so there is no (b) or (c). A StreamSets request pyflow cannot express is a limit to report to the user, not a backend to switch to.
 
@@ -125,21 +125,21 @@ Say it in product terms — what the *flow* needed. Naming the machinery ("pyflo
 
 Load the skill named in the backend's **Load** row in `registry.md` — the one you **selected**, and only that one — the other is a large reference for a path already ruled out. Step 2 chose; this step executes.
 
-- **pyflow — create:** write the DSL for the user's goal, then `create_pyflow`. The flow is created with the name passed to `q.name()`.
-- **pyflow — edit:** write the DSL for the *whole intended flow* and call `create_pyflow(replace_flow_id=<id>)`. The id and name are preserved.
+- **pyflow — create:** write the DSL for the user's goal, then `create_flow_using_pyflow`. The flow is created with the name passed as `flow_name` (required on create).
+- **pyflow — edit:** write the DSL for the *whole intended flow* and call `create_flow_using_pyflow(replace_flow_id=<id>)`. The id and name are preserved.
 - **pyflow — splice:** author the backbone with Pyflow as above, then immediately proceed to Step 4. The flow is not finished and must not be handed to the user or moved to VALIDATE until the update is successful. Do not stop at the pyflow create, do not report the flow as done, and do not offer to run it.
-- **datastage-sdk — create:** `create_datastage_flow` with the complete SDK body.
+- **datastage-sdk — create:** `create_flow_using_sdk` with the complete SDK body.
 - **datastage-sdk — edit:** see Step 4.
 
 ## Step 4 — The splice path (SDK edit, and pyflow-scaffold → SDK)
 
 Use this when Step 2 picked outcome (b) and pyflow has laid the backbone, or when you are making a property/expression-level edit to an existing flow.
 
-1. `retrieve_datastage_flow_code` for the whole flow — pass `flow_id`, not `flow_name`. The name path resolves through a name search and takes the first match without checking it is unique, so an ambiguous name silently returns a different flow's code. Step 1 already established the target flow, so you have the id. **Once per flow.** The body it returns is still in your context, and it is the largest single payload in this workflow — re-fetching the same flow re-adds it, and every request from then on carries both copies. If an `update_datastage_flow` was rejected, the flow is unchanged, so the code you already hold is still current: fix *that* text against the error and resubmit. Fetch a second time only after an edit actually landed and you need the new canonical body.
+1. `retrieve_datastage_flow_code` for the whole flow — pass `flow_id`, not `flow_name`. The name path resolves through a name search and takes the first match without checking it is unique, so an ambiguous name silently returns a different flow's code. Step 1 already established the target flow, so you have the id. **Once per flow.** The body it returns is still in your context, and it is the largest single payload in this workflow — re-fetching the same flow re-adds it, and every request from then on carries both copies. If an `create_flow_using_sdk(replace_flow_id=…)` was rejected, the flow is unchanged, so the code you already hold is still current: fix *that* text against the error and resubmit. Fetch a second time only after an edit actually landed and you need the new canonical body.
 2. Splice your change into the **complete** SDK body, reusing the variable names already defined there. Never submit a fragment: the flattened SDK grammar has no way to fetch existing elements, so `flow.stages["x"]` / `link.schema` are rejected.
-3. `update_datastage_flow` with the whole edited body. Bundle every change into one submission — successive submissions overwrite each other.
+3. `create_flow_using_sdk(replace_flow_id=…)` with the whole edited body. Bundle every change into one submission — successive submissions overwrite each other.
 
-Use `recommend_datastage_stages` and `datastage_property_lookup` for exact stage types, property names, and enum values. Never guess them.
+Use `recommend_datastage_stages` and `datastage_property_lookup` for exact stage types, property names, and enum values. Never guess them. An SDK or syntax error is resolved with these lookups and the tool's error text — not by reading SDK files from a local Python environment.
 
 ## Exit → VALIDATE
 

@@ -6,11 +6,11 @@ You need a rollback point before a risky edit, a restore after one went wrong, o
 
 ## Editing is overwrite-in-place — never delete-and-recreate
 
-To change a flow you keep its id and overwrite it: `create_pyflow(replace_flow_id=…)` for pyflow flows, `update_datastage_flow` for SDK edits. Deleting a flow and recreating it is not an edit — it churns assets and destroys the id, and every job pointing at that flow dies with it. Precedence rule 3: a flow exists, so this is an edit.
+To change a flow you keep its id and overwrite it: `create_flow_using_pyflow(replace_flow_id=…)` for pyflow flows, `create_flow_using_sdk(replace_flow_id=…)` for SDK edits. Deleting a flow and recreating it is not an edit — it churns assets and destroys the id, and every job pointing at that flow dies with it. Precedence rule 3: a flow exists, so this is an edit.
 
 ## Backups are automatic — you do not create them
 
-Every in-place edit (`create_pyflow(replace_flow_id=…)`, `update_datastage_flow`) snapshots the flow before changing it:
+Every in-place edit (`create_flow_using_pyflow(replace_flow_id=…)`, `create_flow_using_sdk(replace_flow_id=…)`) snapshots the flow before changing it:
 
 - the backup is named `"{name}Backup{YYYYMMDDHHMMSS}"` — e.g. `orders` → `ordersBackup20260723143025`. The suffix is appended, so a `snake_case` or `PascalCase` flow keeps its own style;
 - **up to 5 snapshots are kept per flow**, and the **oldest is never discarded**. When the cap is reached, pruning takes from the middle, so you always have both the original and the recent history;
@@ -70,7 +70,7 @@ Pick the right snapshot first (see "Choosing which backup to restore" above) —
 **Restore by overwriting the live flow with the snapshot's definition — do not delete anything.** A restore is just an edit whose new content happens to be an old version:
 
 1. Read the chosen snapshot's definition: `retrieve_datastage_flow_code(flow_id=<snapshot id>)`.
-2. Overwrite the broken flow **in place** with it: `update_datastage_flow(flow_name=<the broken flow's name>, project_id=…, sdk_code=<that code>)` — this tool addresses the flow by **name**, not by id — or `create_pyflow(replace_flow_id=<the broken flow's id>, …)` for a pyflow flow.
+2. Overwrite the broken flow **in place** with it: `create_flow_using_sdk(replace_flow_id=<the broken flow's id>, project_id=…, sdk_code=<that code>)`, or `create_flow_using_pyflow(replace_flow_id=<the broken flow's id>, …)` for a pyflow flow.
 
 That is the whole restore. The flow keeps its id, so **its jobs and schedules stay attached**; the broken state is snapshotted automatically before the overwrite, so the restore itself is undoable; and nothing is deleted, so there is **no cascade to reason about**. Then re-run to confirm it works.
 

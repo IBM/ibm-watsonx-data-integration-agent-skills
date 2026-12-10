@@ -7,13 +7,13 @@ This guide covers how parameter set registrations are preserved (or can be lost)
 ## Lifecycle Overview
 
 ```
-create_pyflow / create_parameter_set
+create_flow_using_pyflow / create_parameter_set
         │
         ▼
 attach_parameter_set_to_flow          ← registration saved to flow
         │
         ▼
-update_datastage_flow (edit)          ← registration preserved automatically
+create_flow_using_sdk(replace_flow_id=…) (edit)          ← registration preserved automatically
         │
         ▼
 create_job_run (runtime)              ← value set selected here
@@ -28,7 +28,7 @@ delete_parameter_set                  ← warns about attached flows and connect
 
 ### Option A — Pyflow (auto-attaches)
 
-`create_pyflow` detects `#setName.paramName#` tokens in connection-path binding strings and automatically:
+`create_flow_using_pyflow` detects `#setName.paramName#` tokens in connection-path binding strings and automatically:
 
 1. Validates that the set and each referenced parameter exist in the project.
 2. Attaches the set to the compiled flow's `external_paramsets`.
@@ -40,14 +40,14 @@ bindings = {
     "orders": "conn-id:/#EnvParams.SCHEMA#/#EnvParams.SRC_TABLE#",
     "target": "conn-id:/#EnvParams.SCHEMA#/ORDERS_ARCHIVE",
 }
-# EnvParams must already exist before calling create_pyflow.
+# EnvParams must already exist before calling create_flow_using_pyflow.
 ```
 
 See [flow_integration.md — Using Parameters in Pyflow Flows](flow_integration.md#using-parameters-in-pyflow-flows).
 
 ### Option B — Explicit attach after create
 
-For flows created via `create_datastage_flow` or `update_datastage_flow`, register the set explicitly:
+For flows created via `create_flow_using_sdk`, register the set explicitly:
 
 ```
 attach_parameter_set_to_flow(
@@ -57,7 +57,7 @@ attach_parameter_set_to_flow(
 )
 ```
 
-Then add `#DBConfig.paramName#` expressions to the relevant stage properties via `update_datastage_flow`.
+Then add `#DBConfig.paramName#` expressions to the relevant stage properties via `create_flow_using_sdk(replace_flow_id=…)`.
 
 ---
 
@@ -65,12 +65,12 @@ Then add `#DBConfig.paramName#` expressions to the relevant stage properties via
 
 ### Registrations survive an edit on their own
 
-`update_datastage_flow` takes the flow *name* and SDK code — not a full flow definition:
+`create_flow_using_sdk` with `replace_flow_id` takes the flow *id* and SDK code — not a full flow definition:
 
 ```
 retrieve_datastage_flow_code(flow_id=..., project_id=...)   # returns SDK code for the stages
 # ... modify stage properties only ...
-update_datastage_flow(flow_name=..., project_id=..., sdk_code=<edited code>)
+create_flow_using_sdk(replace_flow_id=<flow id>, project_id=..., sdk_code=<edited code>)
 ```
 
 The SDK code describes stages and links; it does not carry `external_paramsets`. Registrations are preserved because the tool loads the existing flow before applying your code, so `external_paramsets` and `local_parameters` carry over without anything extra on your part. You do **not** need to re-attach after a routine edit.
@@ -87,7 +87,7 @@ get_flow_parameter_references(flow_id=..., project_id=...)
 
 ### After a pyflow edit
 
-`create_pyflow` is only used for initial creation. Subsequent structural changes via the SDK must use `retrieve_datastage_flow_code` → edit → `update_datastage_flow`. Any parameter set tokens in connection paths must also be present in the existing flow body for the registration to remain; if you remove the stage that used them, manually remove the stale entry from `external_paramsets` too.
+`create_flow_using_pyflow` is only used for initial creation. Subsequent structural changes via the SDK must use `retrieve_datastage_flow_code` → edit → `create_flow_using_sdk(replace_flow_id=…)`. Any parameter set tokens in connection paths must also be present in the existing flow body for the registration to remain; if you remove the stage that used them, manually remove the stale entry from `external_paramsets` too.
 
 ---
 
@@ -101,7 +101,7 @@ Returns `external_paramsets` (registered sets) and `local_parameters` (flow-scop
 
 Use this:
 - After `attach_parameter_set_to_flow` — confirm the registration was saved.
-- After any `update_datastage_flow` call that replaced the flow body — confirm registrations survived.
+- After any `create_flow_using_sdk(replace_flow_id=…)` call that replaced the flow body — confirm registrations survived.
 - Before a job run — confirm all sets the flow references are still attached.
 
 > **Important:** This reports *registration* state only. A set appearing in `external_paramsets` does not prove any stage expression currently uses it. To audit actual `#setName.paramName#` usage, retrieve the flow code and search the stage property strings.
@@ -170,7 +170,7 @@ If you copy a flow to a different project:
 Local parameters (added via `add_local_parameter`) are stored inside the flow definition. Unlike parameter sets they have no separate asset — they travel with the flow through edits, copies, and exports.
 
 However:
-- A `update_datastage_flow` that reconstructs the flow body from scratch will drop them, just as it drops `external_paramsets`.
+- A `create_flow_using_sdk(replace_flow_id=…)` that reconstructs the flow body from scratch will drop them, just as it drops `external_paramsets`.
 - The safe pattern is the same: retrieve → merge → resubmit.
 - Use `get_flow_parameter_references` to audit after any structural edit.
 
@@ -182,8 +182,8 @@ See [flow_integration.md — Local Parameters](flow_integration.md#local-paramet
 
 | Operation | Risk | Mitigation |
 |---|---|---|
-| `update_datastage_flow` on a parameterized flow | Registrations are preserved by the tool, but the flow is fully replaced | No re-attach needed; confirm with `get_flow_parameter_references` after edits that matter |
-| `create_pyflow` re-run on an existing flow | Overwrites the whole flow definition | Use `retrieve_datastage_flow_code` + SDK edits for changes to existing flows |
+| `create_flow_using_sdk(replace_flow_id=…)` on a parameterized flow | Registrations are preserved by the tool, but the flow is fully replaced | No re-attach needed; confirm with `get_flow_parameter_references` after edits that matter |
+| `create_flow_using_pyflow` re-run on an existing flow | Overwrites the whole flow definition | Use `retrieve_datastage_flow_code` + SDK edits for changes to existing flows |
 | `delete_parameter_set` | Breaks attached flows and connections | Review the confirmation message listing; clean up references first |
 | Copy/import to another project | Parameter sets **and** parameterized connections are not copied | Re-create sets in destination; re-attach set to the destination connection; verify registration with `get_flow_parameter_references` |
 | Rename a parameter set (`update_parameter_set(name=...)`) | All `#OldName.paramName#` references in flows and connection properties become unresolvable | Find and update every reference before or immediately after the rename; republish affected flows |
