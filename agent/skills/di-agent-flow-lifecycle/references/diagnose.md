@@ -14,7 +14,7 @@ This state produces a **root-cause class**, not a fix. Naming the class is what 
 
 > **If you do load it, you come back here.** It produces a root-cause diagnosis and deliberately stops there — it does not decide what to do next. Bring its diagnosis to Step 2, classify it, and route on the class. Handing off never ends the lifecycle.
 
-The inline investigation:
+The inline investigation uses the run tools only — nothing on the user's machine, and no other flows as stand-ins:
 
 1. `list_job_runs(project_id=…, job_ids=[<job_id>], selection_strategy="latest", limit=20)` — find the failed run, and note whether failures are consistent or intermittent, and whether they start after a particular date.
 2. `get_job_run_details(project_id=…, job_id=…, run_id=…)` — its `errors[]`, `stage_metrics[]` (the first stage with `state: "failed"` is the failure point), and `job_parameters[]` are usually enough on their own. `Completed` and `CompletedWithWarnings` are both successes: if you see either, the run worked — report it and stop.
@@ -53,12 +53,12 @@ Say the class and the evidence in one line before your next tool call — "the r
 ## Step 3 — Route on the class
 
 - **transient / environmental → RUN.** Retry the run — `create_job_run` on the existing job, nothing else. **Do not edit, recreate, or delete the flow, and do not retrieve its code**: you have just concluded the flow is not at fault, so there is nothing to find in it. Recreating a flow after a timeout is the second-largest source of duplicate flows.
-- **deterministic flow bug → AUTHOR** (EDIT path). Fix in place — `update_datastage_flow`, or `create_pyflow(replace_flow_id=…)` — on the same flow id.
+- **deterministic flow bug → AUTHOR** (EDIT path). Fix in place — `create_flow_using_sdk(replace_flow_id=…)`, or `create_flow_using_pyflow(replace_flow_id=…)` — on the same flow id.
 - **broke a working flow → RECOVER.** Restore the last known-good version; RECOVER explains how.
 
 **"Deterministic flow bug" and "broke a working flow" look identical in the error — the same broken derivation or bad column. The deciding question is whether this flow ever worked.** If it never had a successful run, it is a plain bug: there is no good version to go back to, so fix it forward (AUTHOR). If it *did* work before and broke after a change — a prior `Completed` run, a pre-edit snapshot exists, or the user says "it worked yesterday" — it is a **regression**, and the right move is to put the known-good version back, not to re-derive a fix by hand.
 
-Restoring is not the destructive dance it sounds like: it is an in-place overwrite of the broken flow with the good version's definition (`retrieve_datastage_flow_code` on the snapshot → `update_datastage_flow` on the flow), keeping the id and jobs — see RECOVER. **Hand-fixing a regression is a gamble: you are trying to reconstruct behaviour you already have saved.** Prefer the saved version. Only fall back to a forward fix if no good version can be found.
+Restoring is not the destructive dance it sounds like: it is an in-place overwrite of the broken flow with the good version's definition (`retrieve_datastage_flow_code` on the snapshot → `create_flow_using_sdk(replace_flow_id=…)` on the flow), keeping the id and jobs — see RECOVER. **Hand-fixing a regression is a gamble: you are trying to reconstruct behaviour you already have saved.** Prefer the saved version. Only fall back to a forward fix if no good version can be found.
 
 ## When you stop, say that the run failed
 
@@ -74,7 +74,7 @@ Do not offer to run a flow you have already run. If the user asks you to run it 
 
 Then ask for a session rating — the rule is in `run.md`, "Ask for a session rating once the run reaches a terminal state". A failed run is rated like any other; the ask goes last, after the three things above, and never in place of them. Skip it in headless runs.
 
-**Cap the repair loop.** Re-authoring the flow after a failed run is bounded: at most **two** repair attempts on the same root cause. If the third run fails, stop and report — you are no longer converging, and further `create_pyflow` / `update_datastage_flow` calls just churn the asset and its snapshots. A repair that does not change the error is evidence the diagnosis was wrong, not a reason to repair again.
+**Cap the repair loop.** Re-authoring the flow after a failed run is bounded: at most **two** repair attempts on the same root cause. If the third run fails, stop and report — you are no longer converging, and further `create_flow_using_pyflow` / `create_flow_using_sdk` calls just churn the asset and its snapshots. A repair that does not change the error is evidence the diagnosis was wrong, not a reason to repair again.
 
 ## If the diagnosis is inconclusive
 

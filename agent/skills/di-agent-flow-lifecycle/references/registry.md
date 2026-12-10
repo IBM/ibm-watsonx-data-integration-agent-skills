@@ -10,7 +10,7 @@ There is deliberately no list of supported stages. pyflow is declarative and the
 |---|---|
 | Load | `di-agent-flow-pyflow` |
 | Engines | DataStage, Jetstream |
-| Operations | create; edit via `create_pyflow(replace_flow_id=<id>)`, which overwrites in place |
+| Operations | create; edit via `create_flow_using_pyflow(replace_flow_id=<id>)`, which overwrites in place |
 | Works from | the user's goal, stated declaratively — the compiler picks the stages |
 | Needs | the user's intent, **not** stage expertise; this is why it is the default |
 | Coverage | broad and declarative — escalate only when a request is not expressible |
@@ -36,7 +36,7 @@ Structural — these decide how the flow is shaped or wired:
 - **DataStage components** — shared reusable components: referenced, not authored
 - **Flow-level connections** — pyflow binds per source; it has no flow-scoped connection model
 
-**Spliceable — pyflow builds the backbone fine and the gap is local.** One stage hung off the flow, or a property or expression on a stage that already exists. This is the common case and it is **not** an escalation: author in pyflow, then splice via `retrieve_datastage_flow_code` → `update_datastage_flow`. See `author.md` Step 2, outcome (b). Do not use the datastage SDK code path for delimited properties `field_delimiter`, `row_delimiter`, `quote_character`, and `escape_character` on Azure Blob Storage -- Pyflow supports these properties.
+**Spliceable — pyflow builds the backbone fine and the gap is local.** One stage hung off the flow, or a property or expression on a stage that already exists. This is the common case and it is **not** an escalation: author in pyflow, then splice via `retrieve_datastage_flow_code` → `create_flow_using_sdk(replace_flow_id=…)`. See `author.md` Step 2, outcome (b). Do not use the datastage SDK code path for delimited properties `field_delimiter`, `row_delimiter`, `quote_character`, and `escape_character` on Azure Blob Storage -- Pyflow supports these properties.
 
 Processing stages, which hang off a backbone pyflow builds:
 
@@ -83,7 +83,7 @@ Data quality stages:
 - **Transformer functions** — any transformer function with no pyflow equivalent. Complex derivation expressions are spliced into the generated SDK once the structure exists.
 - **Connectors** — connector coverage is not fully verified, especially for creating new tables. An unverified connector may need an SDK correction after the pyflow compile; that is a splice, not a reason to skip pyflow.
 
-**Absence from these lists is not a promise of support.** Parameter sets and local parameters are deliberately absent, though: pyflow supports them, via `create_pyflow(parameters=…)` and `#token#` bindings.
+**Absence from these lists is not a promise of support.** Parameter sets and local parameters are deliberately absent, though: pyflow supports them, via `create_flow_using_pyflow(parameters=…)` and `#token#` bindings.
 
 ### Known gaps — StreamSets
 
@@ -97,7 +97,7 @@ There is also nowhere to send a StreamSets gap. The only other backend is DataSt
 |---|---|
 | Load | `di-agent-flow-datastage` |
 | Engines | DataStage |
-| Operations | create via `create_datastage_flow`; edit via `update_datastage_flow` |
+| Operations | create and edit via `create_flow_using_sdk` (edit = pass `replace_flow_id`) |
 | Works from | an existing flow — usually an edit or extension, often of a pyflow scaffold |
 | Needs | exact stage types, property names, and enum values |
 | Coverage | the full engine stage catalog, via `di-agent-knowledge-engine-datastage` |

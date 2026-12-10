@@ -20,20 +20,20 @@ The compiler validates your flow and gives detailed compile-time feedback *befor
 
 ### Creating vs. overwriting a flow
 
-`create_pyflow` has two modes, selected by `replace_flow_id`:
+`create_flow_using_pyflow` has two modes, selected by `replace_flow_id`:
 
 - **`replace_flow_id` omitted** — creates a NEW flow. Use this only when no target flow exists.
 - **`replace_flow_id=<flow_id>`** — recompiles the DSL and overwrites that flow **in place**, keeping its id and name. This is how you redo, fix, or regenerate a flow that already exists. Because the id survives, jobs pointing at the flow keep working, and no duplicate asset is created.
 
-Re-calling `create_pyflow` without `replace_flow_id` to "redo" an existing flow mints a second asset. Never delete a flow in order to recreate it.
+Re-calling `create_flow_using_pyflow` without `replace_flow_id` to "redo" an existing flow mints a second asset. Never delete a flow in order to recreate it.
 
 ### Bootstrap-then-splice mechanics
 
 When pyflow can build the backbone but not the last detail:
 
-1. Bootstrap the structure in pyflow — sources, filters, joins, wiring — with `create_pyflow`.
+1. Bootstrap the structure in pyflow — sources, filters, joins, wiring — with `create_flow_using_pyflow`.
 2. `retrieve_datastage_flow_code` to read the generated SDK.
-3. Precision-edit that SDK to add what pyflow couldn't express (an expression, a property, an extra custom / Buildop / Java stage) and resubmit the whole body via `update_datastage_flow`.
+3. Precision-edit that SDK to add what pyflow couldn't express (an expression, a property, an extra custom / Buildop / Java stage) and resubmit the whole body via `create_flow_using_sdk(replace_flow_id=…)`.
 
 **SDK code is verbose** — manual node linking, schema propagation, and both visible and hidden properties. Writing structure from scratch without a working reference is highly error-prone; pyflow generates it correctly wired, leaving only small, local edits.
 
@@ -47,7 +47,7 @@ There is deliberately no list of what pyflow *supports*. pyflow is declarative �
 
 - **Adds or alters structure** (a new source, a join, a different shape) -> bootstrap that structure in pyflow, then precision-edit anything pyflow can't express — an expression, a property, even an extra custom / Buildop / Java stage — onto the generated SDK. Pyflow wires the backbone reliably; you splice the rest in after.
 - **Only expressions or properties on existing structure**, no new wiring -> edit the retrieved SDK in place.
-- **The core shape has no faithful pyflow form**, so a bootstrap would yield a scaffold you'd have to *rewire* rather than add to -> bootstrap the closest shape pyflow can produce, then reshape the generated SDK via `update_datastage_flow`. A missing stage alone never qualifies as "no pyflow form", since stages splice in after (above).
+- **The core shape has no faithful pyflow form**, so a bootstrap would yield a scaffold you'd have to *rewire* rather than add to -> bootstrap the closest shape pyflow can produce, then reshape the generated SDK via `create_flow_using_sdk(replace_flow_id=…)`. A missing stage alone never qualifies as "no pyflow form", since stages splice in after (above).
 
 
 ## Streamsets / Jetstream engine instructions: `di-agent-flow-pyflow-streamsets`
@@ -59,8 +59,7 @@ The primary engine for pyflow is DataStage. This document describes using pyflow
 The runtime provides `q`; do not import or instantiate. Every flow:
 
 1. Declares sources with `q.source()` -- list only referenced columns, using exact names and types from asset metadata. **At least one column must be provided** — `q.source("sym")` with no columns is a compile error.
-2. Calls `q.name("<snake_case_name>")` exactly once.
-3. Ends with exactly one sink: `q.output(frame)`, or `q.write(frame, "symbol", operation="insert" | "overwrite" | "update" | "create")` when writing to a destination asset. `operation="create"` is DataStage-only.
+2. Ends with exactly one sink: `q.output(frame)`, or `q.write(frame, "symbol", operation="insert" | "overwrite" | "update" | "create")` when writing to a destination asset. `operation="create"` is DataStage-only and fails (hard stop) if the target already exists; see Create Operation Behavior.
 
 Code must contain no imports or `print()`.
 
@@ -69,12 +68,11 @@ Code must contain no imports or `print()`.
 `q` is the global DSL handle. **Never assign a source result back to `q`.**
 
 ```python
-# ✗ WRONG — q is now a Frame; q.col(), q.name(), q.output() all break
+# ✗ WRONG — q is now a Frame; q.col(), q.output() all break
 q = q.source("orders", id="i64", amount="f64")
 
 # ✓ CORRECT — source result goes to a new variable
 orders = q.source("orders", id="i64", amount="f64")
-q.name("my_flow")
 q.output(orders, name="out")
 ```
 
@@ -82,7 +80,7 @@ q.output(orders, name="out")
 
 ## Engine Targets
 
-The caller passes the target engine to `create_pyflow(engine=...)`; do not declare it in the code. The engine determines which Frame operations are allowed.
+The caller passes the target engine to `create_flow_using_pyflow(engine=...)`; do not declare it in the code. The engine determines which Frame operations are allowed.
 
 operations allowed for DataStage:
 - `q.source()` (and can have multiple per flow)
@@ -96,7 +94,7 @@ operations allowed for DataStage:
 
 ## Symbols And Bindings
 
-Strings passed to `q.source()`, `.lookup()`, and `q.write()` are local **symbols**. The caller binds each symbol to a data source via `create_pyflow(bindings=...)`; symbols need not match catalog names. Every used symbol must be bound.
+Strings passed to `q.source()`, `.lookup()`, and `q.write()` are local **symbols**. The caller binds each symbol to a data source via `create_flow_using_pyflow(bindings=...)`; symbols need not match catalog names. Every used symbol must be bound.
 
 **Name each symbol after the asset it binds to** — `q.write(frame, "orders_augmented")`, not `q.write(frame, "target")`. `"target"` and `"source"` are placeholders in the examples below, not names to copy: they compile fine but leave the code and the bindings map unreadable, since nothing but the asset id then says where the rows land. Reuse the destination asset's own name whenever you have it.
 
@@ -150,7 +148,6 @@ sales = q.source(
     escape_character="backslash",
     character_encoding="utf-8",
 )
-q.name("azure_tsv_ingest")
 q.write(sales, "sales_output", operation="overwrite")
 ```
 
@@ -164,21 +161,22 @@ When you need to bind a symbol to a data source, **always try `list_data_assets`
 
 This order matters: data asset bindings carry richer metadata, are faster to resolve at compile time, and avoid unnecessary connection traversal. Use `discover_connection_data` only as a last resort when no data asset exists for the source.
 
+**Stop at the working project.** Search only the project you are working in. If neither `list_data_assets` nor the project's connections yield the source, do not look in other projects: tell the user it was not found and ask where it is.
+
 ### Local Parameters `[datastage]`
 
 A direct connection binding path may contain DataStage local-parameter tokens in the form `#name#`. At job runtime DataStage substitutes each token with the parameter's current value, so the same compiled flow can read from or write to different tables without being recompiled.
 
-Pass `parameters` to `create_pyflow` to declare each token and its default value:
+Pass `parameters` to `create_flow_using_pyflow` to declare each token and its default value:
 
 ```python
 # DSL code — symbols are unchanged
 orders = q.source("orders", id="i64", amount="f64")
-q.name("parameterized_table_flow")
 q.write(orders, "target", operation="insert")
 ```
 
 ```python
-# create_pyflow call
+# create_flow_using_pyflow call
 bindings = {
     "orders": "conn-id:/MYSCHEMA/#src_table#",
     "target": "conn-id:/MYSCHEMA/#tgt_table#",
@@ -195,6 +193,7 @@ Rules:
 - The default value may be an empty string if no sensible default exists.
 - `parameters` keys that do not appear in any binding path are still registered on the flow and can be used in stage expressions via the SDK.
 - Do **not** use `#token#` in data-asset UUID bindings — tokens are only meaningful inside direct connection paths.
+- **A parameterized `operation="create"` target cannot be checked for existence at save time.** The flow saves with a warning instead of the "already exists" hard stop, and an existing target may make the run fail or be dropped and recreated (data loss). Relay the warning and confirm the parameter values with the user before running; see Create Operation Behavior.
 
 **Overriding at runtime** — pass `runtime_parameters` to `create_job_run` without recompiling:
 
@@ -215,21 +214,20 @@ create_job_run(
 
 A **parameter set** is a project-level asset that groups named parameters together. In binding paths, parameter-set parameters are referenced using a **dotted token**: `#setname.paramname#`. The dot between the set name and the parameter name is what distinguishes a parameter-set reference from a local parameter (`#name#`, no dot).
 
-Unlike local parameters, parameter sets are **not declared in `parameters`** — `create_pyflow` detects every `#setname.paramname#` token in the bindings automatically, validates that the set and each referenced parameter exist in the project, and attaches the set to the compiled flow.
+Unlike local parameters, parameter sets are **not declared in `parameters`** — `create_flow_using_pyflow` detects every `#setname.paramname#` token in the bindings automatically, validates that the set and each referenced parameter exist in the project, and attaches the set to the compiled flow.
 
-**The parameter set must already exist before calling `create_pyflow`.** Use `create_parameter_set` to create it first, then `list_parameter_sets` to confirm the name.
+**The parameter set must already exist before calling `create_flow_using_pyflow`.** Use `create_parameter_set` to create it first, then `list_parameter_sets` to confirm the name.
 
-> **Do NOT call `attach_parameter_set_to_flow` after `create_pyflow` when the flow was created with `#setname.paramname#` binding tokens.** The compiler attaches the set as part of compilation. Calling `attach_parameter_set_to_flow` afterwards is always redundant — the tool will return `status: already_attached` and do nothing. Only call `attach_parameter_set_to_flow` when adding a parameter set to a flow that was created without any binding tokens referencing that set.
+> **Do NOT call `attach_parameter_set_to_flow` after `create_flow_using_pyflow` when the flow was created with `#setname.paramname#` binding tokens.** The compiler attaches the set as part of compilation. Calling `attach_parameter_set_to_flow` afterwards is always redundant — the tool will return `status: already_attached` and do nothing. Only call `attach_parameter_set_to_flow` when adding a parameter set to a flow that was created without any binding tokens referencing that set.
 
 ```python
 # DSL code — unchanged from any other flow
 orders = q.source("orders", id="i64", amount="f64")
-q.name("env_paramset_flow")
 q.write(orders, "target", operation="insert")
 ```
 
 ```python
-# create_pyflow call — no 'parameters' argument needed for the set
+# create_flow_using_pyflow call — no 'parameters' argument needed for the set
 bindings = {
     "orders": "conn-id:/#EnvParams.SCHEMA#/#EnvParams.SRC_TABLE#",
     "target": "conn-id:/#EnvParams.SCHEMA#/ORDERS_ARCHIVE",
@@ -271,7 +269,7 @@ create_job_run(
 Rules:
 - Parameter-set tokens (`#setname.paramname#`) are **DataStage-only** — using them with `engine=` set to anything else raises an error.
 - Both the set name and the parameter name must be valid identifiers (`[A-Za-z_]\w*`). Invalid names are rejected at compile time.
-- The parameter set **must exist** in the project before calling `create_pyflow`. Missing sets or misspelled parameter names are rejected at compile time with a descriptive error listing what is available.
+- The parameter set **must exist** in the project before calling `create_flow_using_pyflow`. Missing sets or misspelled parameter names are rejected at compile time with a descriptive error listing what is available.
 - **Do not** add parameter-set parameter names to `parameters`. The dotted syntax (`#set.param#`) is how the tool tells them apart from local parameters (`#name#`).
 - Multiple parameter sets may be referenced in a single flow — all are validated and attached.
 - Parameter-set tokens can be freely combined with local parameters (`#name#`) in the same binding path.
@@ -283,12 +281,11 @@ DataStage **macros** are built-in global parameters whose values are resolved au
 ```python
 # DSL code — unchanged
 orders = q.source("orders", id="i64", amount="f64")
-q.name("macro_demo_flow")
 q.write(orders, "target", operation="insert")
 ```
 
 ```python
-# create_pyflow call — no entry in parameters for the macro
+# create_flow_using_pyflow call — no entry in parameters for the macro
 bindings = {
     "orders": "conn-id:/MYSCHEMA/#DSProjectName#_ORDERS",
     "target": "conn-id:/MYSCHEMA/#tgt_table#",
@@ -341,10 +338,9 @@ Python literals auto-convert: `int -> i64`, `float -> f64`, `str -> string`, `bo
 ```python
 q.source(symbol, {"col": "type", ...}) -> Frame   # dict form; supports names with spaces/punctuation; at least one column must be provided
 q.source(symbol, col="type", ...) -> Frame         # kwargs form; identifier-safe names; at least one column must be provided
-q.name(name)                              # flow name; snake_case; exactly once — see Flow Naming below
 q.output(frame, name)                     # register final output; required name; no other kwargs accepted
 q.sink()                                  # register destination stage to discard incoming records
-q.write(frame, symbol, operation="insert"|"overwrite"|"update"|"create")  # write final output to destination
+q.write(frame, symbol, operation="insert"|"overwrite"|"update"|"create", update_key=None)  # write final output to destination; update_key only with "update"
 q.col(name) -> Expr                       # column reference — use this, not frame['col'] or frame.col(name)
 q.count_star() -> Expr                    # count-all `[datastage]`; use in .select() or .group_by().agg()
 q.cast(value, type) -> Expr               # typed literal or expr cast; null: q.cast(None, "f64")
@@ -363,13 +359,13 @@ q.strftime(expr, fmt, tz?) -> Expr        # temporal -> string; tz is an IANA na
 q.output(frame, name="my_output")
 ```
 
-`name` is required. The output file is named `{name}.csv` and is overwritten on each run. Use `q.sink(frame, name)` for the same effect; omitting `name` from `q.sink()` produces an unpredictable filename — use `target_info[].target_path` from the `create_pyflow` response to find it.
+`name` is required. The output file is named `{name}.csv` and is overwritten on each run. Use `q.sink(frame, name)` for the same effect; omitting `name` from `q.sink()` produces an unpredictable filename — use `target_info[].target_path` from the `create_flow_using_pyflow` response to find it.
 
 To find the output asset after a run, call `list_data_assets` with `entity_name={name}.csv`. If nothing is returned, the run has not completed yet.
 
 `read_data_preview` returns **at most 100 rows**. The asset holds the frame's full data; the tool shows a sample of it and reports `row_count` and `truncated`. When `truncated` is true, do not present those rows as the complete result and do not count them to answer "how many rows" — the real count is `rows_written` from `poll_datastage_job`, the engine's own count of what it wrote.
 
-Preview the asset named in `create_pyflow`'s `target_info[].target_path`, not a source table. If reading the output asset fails, say so rather than describing an input table as the result.
+Preview the asset named in `create_flow_using_pyflow`'s `target_info[].target_path`, not a source table. If reading the output asset fails, say so rather than describing an input table as the result.
 
 ### Write Operations
 
@@ -379,14 +375,16 @@ Preview the asset named in `create_pyflow`'s `target_info[].target_path`, not a 
 q.write(frame, "target")                         # same as operation="insert"
 q.write(frame, "target", operation="insert")     # append rows
 q.write(frame, "target", operation="overwrite")  # replace the table's contents
-q.write(frame, "target", operation="update")     # update existing rows
+q.write(frame, "target", operation="update", update_key="id")  # update existing rows matching the key
 q.write(frame, "target", operation="create")     # create a new (non-existent) table from the frame's schema
 ```
 
 - `operation`: `"insert"` | `"overwrite"` | `"update"` | `"create"`.
-- `"create"` is supported only on DataStage targets.
+- `update_key`: matching column name or list of names; valid only with `operation="update"` and required on DataStage (see Update Operation Behavior).
+- `"create"` is supported only on DataStage targets, and only by connectors that can create a table or file (see Create Operation Behavior).
+- Each destination connector accepts only a subset of operations. An unsupported combination is rejected at save time with "Write operation '<op>' is not supported for <connector> destination stage ... Supported operations: ...". Do not retry with a different operation to get around it; tell the user.
 - `"overwrite"` truncates the table before writing, so re-running a flow is idempotent. Use it when the destination should hold exactly this run's output (datastage only).
-- Unsupported operations such as `"upsert"` are rejected; do not approximate them with insert or update.
+- Unsupported operations such as `"upsert"` are rejected; do not approximate them with insert or update. For updating existing rows by key, use `operation="update"` with `update_key`.
 - The `"target"` symbol is bound like any other (see Symbols And Bindings): a registered data asset UUID, or direct connection use `"<connection_id>:/<SCHEMA>/<TABLE>"` to write straight to a connection-backed table without registering a data asset.
 - **Reading written data**: After running the flow, use the `read_data_preview` tool to read data from the destination connection. It returns at most 100 rows; the number written is `rows_written` from `poll_datastage_job`, not the length of the preview.
 
@@ -394,15 +392,28 @@ q.write(frame, "target", operation="create")     # create a new (non-existent) t
 
 When using `operation="create"` on DataStage:
 
-1. **Table doesn't exist**: The table will be created with the schema inferred from the frame's columns
-2. **Table already exists**: Do not use `operation=create` with an existing table.
-3. **Binding requirement**: Must use a direct connection binding (`"connection_id:/SCHEMA/TABLE"`) rather than a data asset ID, since the table doesn't exist in the catalog yet
+1. **Target must not exist.** `create` never overwrites. When the flow is saved, `create_flow_using_pyflow` checks the target; if the table or file already exists it fails with "Cannot create '<name>': the table/file already exists ... nothing was saved". This is a **hard stop**, not a binding or syntax problem.
+2. **Binding requirement**: Must use a direct connection binding (`"connection_id:/SCHEMA/TABLE"`) rather than a data asset ID, since the target doesn't exist in the catalog yet. A data asset ID is rejected at validation.
+3. **Schema requirement**: The frame feeding the write must have at least one column; otherwise there is nothing to create the target from and the write is rejected.
+4. **Connector support**: Some connectors have no table action that creates a table (e.g. MongoDB, DVM). `create` is rejected for them with "Write operation 'create' is not supported for the <connector> connector". Tell the user `create` cannot be used with that connector. A few connectors (Teradata, Oracle) are handled by the compiler; no special DSL is needed.
+
+**When the target already exists (hard stop).** Do NOT work around the error by:
+- switching to `insert`, `overwrite`, or `update`,
+- changing the target name or schema (e.g. appending `_2` or a timestamp) to dodge the check,
+- swapping the direct connection binding for a data asset ID, or
+- deleting or dropping the existing table or file.
+
+Stop, tell the user the table/file already exists and that nothing was saved, and ask how they want to proceed. Offer the options only as questions to the user: pick a different target name, use `insert` to append, use `overwrite` to replace its contents, or remove the existing target themselves. Proceed only on their explicit answer.
+
+**Parameterized targets cannot be verified.** If the `create` binding contains `#token#` or `#setname.param#` tokens, the real name is unknown at save time, so the existence check is skipped and the response `warnings` list says the target "could not be verified that the target does not already exist". The flow is saved, but the guarantee above does not hold:
+- If the parameter resolves to an existing target at run time, the job either **fails** (connector with a native create action) or **drops and recreates the target, losing its current data** (connector that maps `create` to replace).
+- You MUST relay this warning to the user in plain terms and confirm the parameter values (defaults and any runtime overrides) before creating or running a job. Do not run the job on your own initiative.
+- Prefer a non-parameterized binding for `create` when the user does not need to switch targets at run time.
 
 **Example**:
 ```python
 # Create a new table from source data
 source = q.source("input_table", id="i64", name="string", amount="f64")
-q.name("create_new_table_flow")
 
 # Use direct connection binding for non-existent table
 q.write(source, "new_table", operation="create")
@@ -415,9 +426,37 @@ bindings = {
 ```
 
 **Schema Inference**:
-- Column names and types come from the frame's schema
+- Column names and types come from the frame's schema; an explicit NOT NULL on a frame column is carried into the new table
+- Source column lengths are NOT copied (a source's reported length can be a placeholder for "unbounded"); the compiler applies its default length
 - Primary keys, indexes, and constraints are NOT automatically created
 - For advanced table creation options, create the table manually first, then use `operation="insert"`
+
+#### Update Operation Behavior
+
+`operation="update"` updates existing rows in a database table, matching them on `update_key`:
+
+```python
+source = q.source("src", id="i64", first_name="string", last_name="string")
+
+q.write(source, "target", operation="update", update_key="id")
+q.write(source, "target", operation="update", update_key=["id", "first_name"])  # composite key
+
+# In bindings:
+bindings = {
+    "src": "existing-asset-id-123",
+    "target": "connection-id-456:/MYSCHEMA/MYTABLE"
+}
+```
+
+- **`update_key` is required on DataStage and ignored on StreamSets.** On DataStage a keyless `update` is rejected at validation with "missing 'update_key'" (not at `q.write()` time). StreamSets destinations (JDBC, Oracle, Db2) map `update` to `UPDATE` and every other operation to `INSERT`; they never use a key.
+- `update_key` is a `str` or a list/tuple of non-empty `str`. Passing it with any operation other than `"update"` raises `ValueError`.
+- **Key names are case-insensitive on input**, like `q.col()`: `update_key="ID"` matches a frame column `id`. A key that matches no frame column is rejected ("update_key column(s) [...] do not exist in the input schema").
+- Key columns form the `WHERE` clause; all other frame columns form the `SET` clause. The frame must contain at least one non-key column, otherwise the write is rejected.
+- The key is passed to the connector directly, so the target table does not need a primary key.
+- **File and object storage targets are rejected** (S3, GCS, COS, Azure Blob, CSV): "Write operation 'update' is not supported for file/object storage destinations". Use `insert` or `overwrite` for those.
+- `update_key` has no effect on `insert`, `overwrite`, or `create`.
+- There is no upsert. To insert new rows and update existing ones, do not approximate it with a single `update` write.
+
 
 ## Expression Methods
 
@@ -453,7 +492,7 @@ Operators return `Expr`, not Python bools. Use `&`/`|`/`~`, never `and`/`or`/`no
 
 `.precision(n)` and `.scale(n)` are chainable in any order and apply only to `f64`/`numeric`/`decimal`/`double` columns. If `.precision(n)` is set but `.scale(n)` is omitted, the default scale is **10** when `n > 20`, otherwise **0**.
 
-**They must be placed on the last `.with_columns()` or `.select()` that feeds directly into `q.output()` or `q.write()`.** Annotations placed on any earlier (intermediate) node are ignored — a warning is returned in the `create_pyflow` response when this happens.
+**They must be placed on the last `.with_columns()` or `.select()` that feeds directly into `q.output()` or `q.write()`.** Annotations placed on any earlier (intermediate) node are ignored — a warning is returned in the `create_flow_using_pyflow` response when this happens.
 
 ```python
 # ✓ CORRECT — annotations on the node fed directly into q.output()
@@ -613,7 +652,7 @@ For a computed grouping key, materialize it with `.with_columns()` first, then g
 
 ## Flow Naming
 
-The name passed to `q.name()` is used directly as the flow name. When `replace_flow_id` is set, the target flow keeps its existing name and `q.name()` is ignored.
+The DSL does not name the flow. Pass the name (snake_case) as the `flow_name` argument of `create_flow_using_pyflow`; it is required on create. When `replace_flow_id` is set, the target flow keeps its existing name and `flow_name` is ignored.
 
 On a retry, reuse the existing flow via `replace_flow_id`.
 
@@ -623,7 +662,6 @@ DataStage aggregate: typed-literal filter, aggregate-in-select, then filter on t
 
 ```python
 orders = q.source("orders", {"region": "string", "amount": "f64", "orderdate": "date"})
-q.name("top_regions_2024")
 q.output(
     orders
     .filter(q.col("orderdate") >= q.cast("2024-01-01", "date"))
@@ -641,7 +679,6 @@ DataStage chained joins; duplicate right-side names get `"_right"` and are renam
 customer = q.source("customer", {"custkey": "i64", "name": "string", "nationkey": "i64"})
 nation = q.source("nation", {"nationkey": "i64", "name": "string", "regionkey": "i64"})
 region = q.source("region", {"regionkey": "i64", "name": "string"})
-q.name("customer_geography")
 q.output(
     customer.join(nation, on="nationkey")
     .select("custkey", "name", "regionkey", q.col("name_right").alias("nation"))
@@ -655,7 +692,6 @@ DataStage window functions with partitioning:
 
 ```python
 sales = q.source("sales", {"category": "string", "product": "string", "amount": "f64", "date": "date"})
-q.name("ranked_products")
 q.output(
     sales
     .partition_by("category", order_by=[("amount", "desc")])
@@ -679,7 +715,6 @@ DataStage rolling / range-window aggregate — cross-join pattern `[datastage]`:
 # The Join stage is equi-only, so a range predicate goes through .cross() + .filter().
 anchors = q.source("anchors", {"id": "i64", "anchor_date": "date", "region": "string"})
 contribs = q.source("contribs", {"anchor_id": "i64", "contrib_date": "date", "amount": "f64"})
-q.name("rolling_27d_sum")
 q.output(
     anchors
     .cross(contribs, suffix="_c")                               # full cartesian product
@@ -708,7 +743,6 @@ sales = q.source(
     escape_character="backslash",
     character_encoding="utf-8",
 )
-q.name("azure_tsv_ingest")
 q.write(sales, "sales_output", operation="overwrite")
 ```
 

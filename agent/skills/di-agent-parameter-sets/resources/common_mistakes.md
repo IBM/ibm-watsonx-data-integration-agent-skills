@@ -49,7 +49,7 @@
 **Fix:** Always call `get_asset_relationships` before `delete_parameter_set` to find referencing flows and connections — the delete tool itself does not scan for them. To also check for stage-expression references in a specific flow:
 1. Call `get_flow_parameter_references(flow_id=..., project_id=...)` to check whether the set is registered in `external_paramsets`.
 2. That covers registration only. If the answer has to be exhaustive, also retrieve each flow via `retrieve_datastage_flow_code` and search stage property strings for `#SetName.ParamName#` — expression references can outlive the registration.
-3. Remove the references from those flows (`update_datastage_flow`).
+3. Remove the references from those flows (`create_flow_using_sdk(replace_flow_id=…)`).
 4. Then delete the set.
 
 ---

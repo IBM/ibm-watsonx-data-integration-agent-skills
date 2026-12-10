@@ -8,10 +8,15 @@ A flow exists, but "known-runnable" is not yet established. This is the converge
 
 Check the authoring backend's **Validation** row in `registry.md`. Both backends compile as part of authoring, so in the normal case **there is nothing left to do here**:
 
-- **`pre_publish` (pyflow)** — `create_pyflow` compiles and IR-validates the DSL before publishing, then compiles the published flow on the engine. A result **without** `status: "compile_error"` means both gates passed: compiled and ready to run.
-- **`on_save` (datastage-sdk)** — `create_datastage_flow` / `update_datastage_flow` compile the flow as part of the call. Same signal: no `status: "compile_error"` means it compiled.
+- **`pre_publish` (pyflow)** — `create_flow_using_pyflow` compiles and IR-validates the DSL before publishing, then compiles the published flow on the engine. A result **without** `status: "compile_error"` means both gates passed: compiled and ready to run.
+- **`on_save` (datastage-sdk)** — `create_flow_using_sdk` compiles the flow as part of the call. Same signal: no `status: "compile_error"` means it compiled.
 
 If the authoring call succeeded, exit to RUN. Do not call anything extra to "check" the flow — there is no standalone compile tool, and creating a job just to test compilation is wasteful.
+
+Two write-mode outcomes are not compile errors and are handled differently:
+
+- **`operation="create"` target already exists** — `create_flow_using_pyflow` raises "Cannot create '<name>': the table/file already exists ... nothing was saved" (no `flow_id`). This is a **hard stop**: do not change the operation, target name or binding, and do not delete the existing target to get past it. Stop and ask the user how to proceed (see the Create Operation Behavior section of `di-agent-flow-pyflow`).
+- **Parameterized `create` target** — the call succeeds but `warnings` says the target's existence could not be verified. Surface that warning to the user and confirm the parameter values before RUN (see `run.md`).
 
 ## Step 2 — Handle a compile error
 
@@ -26,9 +31,9 @@ compile_errors: [ { stage, link, reason }, … ]   # `link` is the DataStage lin
                                                  # when the engine's payload wasn't structured.
 ```
 
-**If the result carries a `flow_id`, the flow exists** — it was saved and then failed to compile; it was not rolled back. (A malformed-DSL failure raises instead and produces no `flow_id`; there is nothing saved and nothing to fix in place — rewrite the DSL and call `create_pyflow` again.) So whenever you have a `flow_id`:
+**If the result carries a `flow_id`, the flow exists** — it was saved and then failed to compile; it was not rolled back. (A malformed-DSL failure raises instead and produces no `flow_id`; there is nothing saved and nothing to fix in place — rewrite the DSL and call `create_flow_using_pyflow` again.) So whenever you have a `flow_id`:
 
-- Transition to **AUTHOR**, EDIT path. Fix with `update_datastage_flow` on that **same** `flow_id` (or `create_pyflow(replace_flow_id=…)` for a pyflow flow).
+- Transition to **AUTHOR**, EDIT path. Fix with `create_flow_using_sdk(replace_flow_id=…)` on that **same** `flow_id` (or `create_flow_using_pyflow(replace_flow_id=…)` for a pyflow flow).
 - **Do not create a new flow.** **Do not delete the broken one.** The id is what you edit against, and deleting it strands anything already pointing at it.
 - Come back through here after the fix.
 
@@ -38,7 +43,7 @@ compile_errors: [ { stage, link, reason }, … ]   # `link` is the DataStage lin
 
 Before resubmitting, know which stage and property failed, and what you are changing so that *that* reason no longer holds. Say it in one line as you submit: "the Join stage was given `join_keys`, which it doesn't accept; switching to the `key` property it does." That is also how you can tell next time round whether the fix worked.
 
-**The same error twice means the fix was wrong** — look the property up (`datastage_property_lookup`, `recommend_datastage_stages`) rather than submitting a third variation. One lookup ends a spiral that trial-and-error will not. If it is still unclear after that, tell the user the specific blocking error instead of continuing to resubmit.
+**The same error twice means the fix was wrong** — look the property up (`datastage_property_lookup`, `recommend_datastage_stages`) rather than submitting a third variation. One lookup ends a spiral that trial-and-error will not. If it is still unclear after that, tell the user the specific blocking error and ask how to proceed, instead of continuing to resubmit or looking for answers outside the tools (local library files, other flows).
 
 ## Step 3 — The backstop at job creation
 
@@ -46,9 +51,9 @@ Before resubmitting, know which stage and property failed, and what you are chan
 
 ## StreamSets notes
 
-A StreamSets flow cannot run without an environment attached. If `create_pyflow` was called without `environment_id`, call `set_streamsets_flow_environment` (pick one from `get_streamsets_environments`) before running. This is part of "known-runnable" too.
+A StreamSets flow cannot run without an environment attached. If `create_flow_using_pyflow` was called without `environment_id`, call `set_streamsets_flow_environment` (pick one from `get_streamsets_environments`) before running. This is part of "known-runnable" too.
 
-StreamSets validates *before* publishing, so its failure is a different shape: `status: "validation_failed"` with `validation_issues` and **no `flow_id`** — nothing was saved. Fix the DSL from the issues listed and call `create_pyflow` again; there is no flow to edit in place, and `replace_flow_id` would target the wrong thing. If an issue is a missing configuration value only the user has, ask for it rather than guessing.
+StreamSets validates *before* publishing, so its failure is a different shape: `status: "validation_failed"` with `validation_issues` and **no `flow_id`** — nothing was saved. Fix the DSL from the issues listed and call `create_flow_using_pyflow` again; there is no flow to edit in place, and `replace_flow_id` would target the wrong thing. If an issue is a missing configuration value only the user has, ask for it rather than guessing.
 
 ## Exit → RUN
 
